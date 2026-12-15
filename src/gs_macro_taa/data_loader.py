@@ -234,12 +234,20 @@ def _fetch_gsdeer_and_fx(client: MarqueeClient) -> Tuple[pd.DataFrame, pd.DataFr
         deer_df["date"] = pd.to_datetime(deer_df["date"])
         deer_df["gsdeer"] = pd.to_numeric(deer_df["gsdeer"], errors="coerce")
         deer_df["gsfeer"] = pd.to_numeric(deer_df["gsfeer"], errors="coerce")
-        # Keep the latest publication date per asset, preferring current/next year nearest quarter
-        deer_df["horizon_key"] = deer_df["year"].astype(str) + deer_df["quarter"].astype(str)
-        deer_df = deer_df.sort_values(["bbid", "date", "horizon_key"])
-        # Latest date per bbid, then earliest forecast quarter on that date (current fair value)
+        # Keep the latest publication date per asset, and select the current-quarter fair value (nearest to today)
+        deer_df["year_int"] = pd.to_numeric(deer_df["year"], errors="coerce")
+        deer_df["q_int"] = deer_df["quarter"].astype(str).str.extract(r"(\d)").astype(float)
+        deer_df["horizon_num"] = deer_df["year_int"] * 10 + deer_df["q_int"]
+        curr_q = (today.month - 1) // 3 + 1
+        target_horizon = today.year * 10 + curr_q
+        deer_df["horizon_dist"] = (deer_df["horizon_num"] - target_horizon).abs()
         latest_dates = deer_df.groupby("bbid")["date"].transform("max")
-        deer_latest = deer_df[deer_df["date"] == latest_dates].groupby("bbid", as_index=False).first()
+        deer_latest = (
+            deer_df[deer_df["date"] == latest_dates]
+            .sort_values(["bbid", "horizon_dist", "horizon_num"])
+            .groupby("bbid", as_index=False)
+            .first()
+        )
 
         # Fetch live FX spot from Yahoo Finance for misalignment %
         yf_tickers = sorted({FX_BBID_TO_YF[b][0] for b in deer_latest["bbid"] if b in FX_BBID_TO_YF})
