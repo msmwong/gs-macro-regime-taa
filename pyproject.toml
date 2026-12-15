@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gs-macro-regime-taa"
+version = "0.1.0"
+description = "Global Macro Regime & Tactical Asset Allocation (TAA) Dashboard powered by Goldman Sachs Marquee API"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pandas>=2.1",
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "requests>=2.31",
+    "yfinance>=0.2.40",
+    "jinja2>=3.1",
+]
+
+[project.scripts]
+gs-macro-taa = "gs_macro_taa.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+gs_macro_taa = ["templates/*.html"]

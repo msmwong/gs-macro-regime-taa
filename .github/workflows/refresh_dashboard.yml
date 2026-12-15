@@ -1,0 +1,66 @@
+name: Refresh GS Macro Regime & TAA Dashboard
+
+on:
+  schedule:
+    # Run Mon-Fri at 23:30 UTC (07:30 HKT next morning after US close & Marquee EOD update)
+    - cron: "30 23 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages-gs-macro-taa"
+  cancel-in-progress: false
+
+jobs:
+  refresh-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install --no-build-isolation --no-deps -e .
+
+      - name: Run live Marquee & TAA pipeline
+        env:
+          GS_MARQUEE_CLIENT_ID: ${{ secrets.GS_MARQUEE_CLIENT_ID }}
+          GS_MARQUEE_CLIENT_SECRET: ${{ secrets.GS_MARQUEE_CLIENT_SECRET }}
+        run: gs-macro-taa -v run --refresh
+
+      - name: Run causality & unit tests
+        run: pytest -v
+
+      - name: Commit refreshed dist artifacts
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist/index.html dist/gs_macro_taa_dashboard.html dist/dashboard_payload.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(daily): refresh GS Macro Regime & TAA dashboard [skip ci]"
+            git pull --rebase --autostash origin main
+            git push origin main
+          fi
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

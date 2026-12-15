@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+.DS_Store
+data/cache/*.parquet
+data/cache/*.csv
+data/cache/*.json
+!data/cache/.gitkeep
