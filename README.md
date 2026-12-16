@@ -26,6 +26,7 @@ A strictly causal, zero-look-ahead **Global Macro Regime & Tactical Asset Alloca
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
+pip install --upgrade pip setuptools wheel
 pip install -r requirements.txt
 pip install --no-build-isolation --no-deps -e .
 
