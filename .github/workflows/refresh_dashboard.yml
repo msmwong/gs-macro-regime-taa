@@ -33,6 +33,8 @@ jobs:
 
       - name: Install dependencies
         run: |
+          # Python 3.12 no longer ships setuptools, which --no-build-isolation needs
+          python -m pip install --upgrade pip setuptools wheel
           pip install -r requirements.txt
           pip install --no-build-isolation --no-deps -e .
 
