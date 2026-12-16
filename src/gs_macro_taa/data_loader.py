@@ -300,6 +300,68 @@ def _fetch_gsdeer_and_fx(client: MarqueeClient) -> Tuple[pd.DataFrame, pd.DataFr
     return deer_latest, fxf_df
 
 
+def _closed_session_quote(
+    meta: Dict[str, Any], now: Optional[pd.Timestamp] = None
+) -> Optional[Tuple[pd.Timestamp, float]]:
+    """Return (New York session date, last price) from Yahoo quote metadata, or None.
+
+    The quote time stops moving at the closing bell, so a quote under 30 minutes old may
+    still be an intraday price and is ignored. This also handles early closes.
+    """
+    price, quoted = meta.get("regularMarketPrice"), meta.get("regularMarketTime")
+    if price is None or quoted is None:
+        return None
+    price = float(price)
+    if not np.isfinite(price) or price <= 0.0:
+        return None
+    ts = pd.Timestamp(quoted, unit="s") if isinstance(quoted, (int, float)) else pd.Timestamp(quoted)
+    ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts
+    now = pd.Timestamp.now(tz="UTC") if now is None else now
+    if now - ts < pd.Timedelta(minutes=30):
+        return None
+    return ts.tz_convert("America/New_York").tz_localize(None).normalize(), price
+
+
+def _recover_latest_close(prices: pd.DataFrame, now: Optional[pd.Timestamp] = None) -> pd.DataFrame:
+    """Fill the latest completed session when Yahoo's daily bars come back blank.
+
+    Yahoo can blank the newest daily close for US ETFs for a few hours in the New York
+    evening (seen around 09:00-12:00 HKT) while the quote still holds the closing price.
+    All gaps are filled together or not at all, so one date never mixes fresh and stale ETFs.
+    """
+    tickers = [t for t in prices.columns if prices[t].notna().any()]
+    if not tickers:
+        return prices
+    quotes: Dict[str, Tuple[pd.Timestamp, float]] = {}
+    for t in tickers:
+        try:
+            tk = yf.Ticker(t)
+            tk.history(period="5d", auto_adjust=False)
+            quote = _closed_session_quote(tk.history_metadata or {}, now)
+            if quote:
+                quotes[t] = quote
+        except Exception as exc:
+            LOGGER.warning("Quote lookup failed for %s: %s", t, exc)
+    if not quotes:
+        return prices
+
+    session = max(d for d, _ in quotes.values())
+    have = prices.loc[session] if session in prices.index else pd.Series(np.nan, index=prices.columns)
+    gaps = [t for t in tickers if pd.isna(have[t])]
+    if not gaps or session < prices.dropna(how="all").index.max():
+        return prices
+    unfilled = [t for t in gaps if t not in quotes or quotes[t][0] != session]
+    if unfilled:
+        LOGGER.warning("Latest close %s still missing for %s; not filled", session.date(), ", ".join(unfilled))
+        return prices
+    out = prices.copy()
+    # The newest bar needs no dividend or split adjustment, so the quote equals its adjusted close
+    for t in gaps:
+        out.loc[session, t] = quotes[t][1]
+    LOGGER.info("Filled blank %s close from Yahoo quotes for %d ETFs", session.date(), len(gaps))
+    return out.sort_index()
+
+
 def _fetch_etf_prices(start_date: str = HISTORY_START) -> pd.DataFrame:
     LOGGER.info("Downloading %d multi-asset ETFs from Yahoo Finance since %s", len(ALL_TICKERS), start_date)
     raw = yf.download(
@@ -333,7 +395,7 @@ def _fetch_etf_prices(start_date: str = HISTORY_START) -> pd.DataFrame:
             LOGGER.warning("Retry failed for %s: %s", t, exc)
 
     present = [t for t in ALL_TICKERS if t in prices.columns and not prices[t].dropna().empty]
-    return prices[present].dropna(how="all")
+    return _recover_latest_close(prices[present]).dropna(how="all")
 
 
 def load_all_data(refresh: bool = False, cache_dir: Path = CACHE_DIR) -> MacroDataBundle:
